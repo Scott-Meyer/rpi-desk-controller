@@ -47,6 +47,13 @@ if [[ ! -d "dist/DeskAgent-macOS.app" ]]; then
     exit 1
 fi
 
+APP_VERSION="$(PYTHONPATH=src "$PYTHON_BIN" -c 'from desk_controller import __version__; print(__version__)')"
+INFO_PLIST="dist/DeskAgent-macOS.app/Contents/Info.plist"
+/usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $APP_VERSION" "$INFO_PLIST" 2>/dev/null || \
+    /usr/libexec/PlistBuddy -c "Add :CFBundleShortVersionString string $APP_VERSION" "$INFO_PLIST"
+/usr/libexec/PlistBuddy -c "Set :CFBundleVersion $APP_VERSION" "$INFO_PLIST" 2>/dev/null || \
+    /usr/libexec/PlistBuddy -c "Add :CFBundleVersion string $APP_VERSION" "$INFO_PLIST"
+
 codesign --force --deep --sign "$SIGNING_IDENTITY" "dist/DeskAgent-macOS.app"
 hdiutil create \
     -volname "DeskAgent" \

@@ -384,14 +384,14 @@ class DeskControllerApp:
             self.register_ha_streamdeck_discovery()
             self.register_ha_usb_hub_discovery()
         status = DeviceStatus(
-            device_id=self.DEVICE_ID,
+            device_id=self.device_id,
             hostname=platform.node(),
             os_type="linux",
             lan_ip=self._lan_ip,
             app_version=__version__,
         ).model_dump(mode="json")
         if not self.mqtt.publish(
-            f"desk/{self.DEVICE_ID}/status",
+            f"desk/{self.device_id}/status",
             status,
             retain=True,
         ):
@@ -1827,7 +1827,7 @@ class DeskControllerApp:
             ),
         ]
         for component, suffix, entity in hub_entities:
-            object_id = f"{self.DEVICE_ID}_usb_hub_{suffix}"
+            object_id = f"{self.device_id}_usb_hub_{suffix}"
             publish(
                 component,
                 object_id,
@@ -1840,7 +1840,7 @@ class DeskControllerApp:
             )
 
         for port, name in self.usb_ports.items():
-            object_prefix = f"{self.DEVICE_ID}_usb_port_{port}"
+            object_prefix = f"{self.device_id}_usb_port_{port}"
             state_topic = f"{self.USB_HUB_TOPIC}/port/{port}/state"
             command_topic = f"{self.USB_HUB_TOPIC}/port/{port}/set"
 

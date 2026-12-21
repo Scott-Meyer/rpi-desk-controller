@@ -122,6 +122,39 @@ class AcronameHubController:
                 logger.error(f"Error initializing Acroname Hub: {e}")
                 return False
 
+    _CONNECTION_ERROR_NAMES = (
+        "CONNECTION_ERROR",
+        "IO_ERROR",
+        "NOT_FOUND",
+        "EOF_ERROR",
+    )
+
+    def _is_connection_error(self, error_code: Any) -> bool:
+        if not BRAINSTEM_AVAILABLE:
+            return False
+        return any(
+            error_code == getattr(Result, name, None)
+            for name in self._CONNECTION_ERROR_NAMES
+        )
+
+    def _drop_connection(self) -> None:
+        if self.stem is not None:
+            try:
+                self.stem.disconnect()
+            except Exception:
+                pass
+        self.stem = None
+        self.connected = False
+
+    def _ensure_connected(self) -> bool:
+        if self.simulate:
+            return self.connected
+        if not BRAINSTEM_AVAILABLE:
+            return False
+        if self.connected and self.stem is not None:
+            return True
+        return self.connect()
+
     def switch_upstream_channel(self, channel: int) -> bool:
         """Switch USB upstream connection (0 = PC1, 1 = PC2)."""
         if channel not in (0, 1):
@@ -134,7 +167,7 @@ class AcronameHubController:
                     "[Simulation] Acroname switched to Upstream Channel %s", channel
                 )
                 return True
-            if not BRAINSTEM_AVAILABLE or not self.connected:
+            if not self._ensure_connected():
                 logger.error("Cannot switch Acroname channel: hub is not connected")
                 return False
 
@@ -152,28 +185,57 @@ class AcronameHubController:
                     return True
                 else:
                     logger.error(f"Failed setting upstream state/mode, error: {res}")
+                    if self._is_connection_error(res):
+                        self._drop_connection()
                     return False
             except Exception as e:
                 logger.error(f"Failed to switch Acroname channel: {e}")
+                self._drop_connection()
                 return False
 
     def read_upstream_channel(self) -> Optional[int]:
-        """Read which host currently owns USB from the hub itself.
+        """Read which host port the hub is currently switched to.
 
-        Returns ``0`` (PC1) or ``1`` (PC2) only from a fresh hardware reading,
-        and ``None`` whenever the hub cannot be read. It never substitutes the
-        last commanded channel, so callers can verify a switch with it.
+        Prefers ``getUpstreamMode`` (the selected upstream mux port: ``0`` = PC1,
+        ``1`` = PC2) so a sleeping, locked, or unplugged destination host does
+        not masquerade as a failed switch. Falls back to ``getUpstreamState``
+        only when the hub is in automatic mode (``2``) or lacks
+        ``getUpstreamMode``. Never substitutes the last commanded channel.
         """
         with self._lock:
             if self.simulate:
                 return self.active_channel
-            if not BRAINSTEM_AVAILABLE or not self.connected:
+            if not self._ensure_connected():
                 return None
+            if hasattr(self.stem.usb, "getUpstreamMode"):
+                upstream_mode = self._read_result("getUpstreamMode")
+                if upstream_mode in (0, 1):
+                    self.active_channel = int(upstream_mode)
+                    return self.active_channel
+                auto_mode = getattr(self.stem.usb, "UPSTREAM_MODE_AUTO", 2)
+                if upstream_mode != auto_mode:
+                    return None
             upstream_state = self._read_result("getUpstreamState")
             if upstream_state not in (0, 1):
                 return None
             self.active_channel = int(upstream_state)
             return self.active_channel
+
+    def read_upstream_link_state(self) -> Optional[int]:
+        """Read which host currently has an active enumerated USB link.
+
+        Returns ``0`` (PC1), ``1`` (PC2), or ``None`` when no host link is
+        active (e.g. host asleep or disconnected) or the hub cannot be read.
+        """
+        with self._lock:
+            if self.simulate:
+                return self.active_channel
+            if not self._ensure_connected():
+                return None
+            upstream_state = self._read_result("getUpstreamState")
+            if upstream_state not in (0, 1):
+                return None
+            return int(upstream_state)
 
     @staticmethod
     def _serializable(value: Any) -> Any:
@@ -196,6 +258,8 @@ class AcronameHubController:
                     args,
                     result.error,
                 )
+                if self._is_connection_error(result.error):
+                    self._drop_connection()
                 return None
             return self._serializable(result.value)
         except Exception:
@@ -215,6 +279,8 @@ class AcronameHubController:
                 args,
                 result,
             )
+            if self._is_connection_error(result):
+                self._drop_connection()
             return False
         return True
 
@@ -418,8 +484,12 @@ class AcronameHubController:
                     "name": self._simulated_name,
                 }
                 observed_upstream = self.active_channel
+                upstream_mode = self.active_channel
+                upstream_link_host = self.active_channel
             elif not BRAINSTEM_AVAILABLE or not self.connected:
                 observed_upstream = None
+                upstream_mode = None
+                upstream_link_host = None
                 identity = {
                     "model": None,
                     "serial_number": self.serial_number,
@@ -447,10 +517,23 @@ class AcronameHubController:
                     if input_current is not None
                     else None
                 )
+                upstream_mode = (
+                    self._read_result("getUpstreamMode")
+                    if hasattr(self.stem.usb, "getUpstreamMode")
+                    else None
+                )
                 upstream_state = self._read_result("getUpstreamState")
-                observed_upstream = (
+                upstream_link_host = (
                     int(upstream_state) if upstream_state in (0, 1) else None
                 )
+                if upstream_mode in (0, 1):
+                    observed_upstream = int(upstream_mode)
+                elif upstream_mode is None or upstream_mode == getattr(
+                    self.stem.usb, "UPSTREAM_MODE_AUTO", 2
+                ):
+                    observed_upstream = upstream_link_host
+                else:
+                    observed_upstream = None
                 if observed_upstream is not None:
                     self.active_channel = observed_upstream
                 identity = {
@@ -491,6 +574,8 @@ class AcronameHubController:
                 "manufacturer": self.MANUFACTURER,
                 # A failed reading is unknown, never the last command.
                 "active_upstream": observed_upstream,
+                "upstream_mode": upstream_mode,
+                "upstream_link_host": upstream_link_host,
                 "state_feedback": True,
                 "capabilities": {
                     "upstream_switch": True,

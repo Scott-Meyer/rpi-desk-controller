@@ -4,6 +4,15 @@ All notable changes to this project will be documented here.
 
 ## Unreleased
 
+- Read Acroname upstream selection from `getUpstreamMode` (falling back to
+  `getUpstreamState` only in auto mode) and attempt monitor switching without
+  blocking on USB link confirmation, so switching to a sleeping, locked, or
+  disconnected computer still switches the USB mux and monitor immediately.
+- Reconnect to the Acroname hub automatically after connection-loss errors,
+  scope controller MQTT status and Home Assistant USB hub discovery IDs to
+  `controller.device_id`, prune old SSH-deployed manual venvs and refresh
+  update status in `scripts/deploy.sh`, and embed package version metadata in
+  macOS and Windows desktop builds.
 - Scene keys show the same dotted pending border as other keys after a press,
   until Home Assistant reports that scene (or, for a press that turns the
   scene off, until its lights report off); their label is unchanged.

@@ -216,10 +216,15 @@ def run(root: Path) -> None:
         destination.parent.mkdir(parents=True, exist_ok=True)
         staging = {**status, "state": "staging", "message": f"Preparing {tag}."}
         _write_status(state_path, staging)
+        stage_script = root / "scripts" / "rpi_release_stage.py"
+        active_venv = (root / "venv").resolve()
+        slot_stage_script = active_venv.parent / "scripts" / "rpi_release_stage.py"
+        if slot_stage_script.is_file():
+            stage_script = slot_stage_script
         subprocess.run(
             [
                 str(root / "venv" / "bin" / "python"),
-                str(root / "scripts" / "rpi_release_stage.py"),
+                str(stage_script),
                 tag,
                 commit,
                 str(release_id),

@@ -262,6 +262,10 @@ class KVMConvergence:
             return True  # re-read USB for the latest request before acting
         if target is None:
             return None
+
+        failures = []
+        progressed = False
+
         if usb != target:
             accepted = self._set_usb(target)
             reading = self._read()
@@ -269,14 +273,20 @@ class KVMConvergence:
                 if reading == target and generation == self._generation:
                     self._usb_confirmed = target
             if reading == target:
-                self._succeed()
+                progressed = True
+                self._report()
+            else:
+                failures.append(
+                    f"USB did not reach PC{target + 1} (hub "
+                    f"{'accepted' if accepted else 'refused'} the switch, reads "
+                    f"{'unknown' if reading is None else f'PC{reading + 1}'})"
+                )
+
+        with self._lock:
+            if generation != self._generation:
                 return True
-            self._fail(
-                f"USB did not reach PC{target + 1} (hub "
-                f"{'accepted' if accepted else 'refused'} the switch, reads "
-                f"{'unknown' if reading is None else f'PC{reading + 1}'})"
-            )
-            return False
+            monitor = self._monitor_host
+
         if monitor != target:
             with self._lock:
                 # A write that fails may still have changed the display, so
@@ -289,10 +299,16 @@ class KVMConvergence:
                     # being written; it must still send its own command.
                     if generation == self._generation:
                         self._monitor_host = target
-                self._succeed()
-                return True
-            self._fail(f"Monitor did not accept PC{target + 1}")
+                progressed = True
+            else:
+                failures.append(f"Monitor did not accept PC{target + 1}")
+
+        if failures:
+            self._fail("; ".join(failures))
             return False
+        if progressed:
+            self._succeed()
+            return True
         return None
 
     def _run(self) -> None:

@@ -142,6 +142,33 @@ else
     venv/bin/python -m pip install -e ".[pi,acroname]"
 fi
 
+# Prune older SSH-deployed manual venvs while preserving the active one and
+# one previous rollback copy.
+python3 - <<'PRUNE_MANUAL'
+import shutil
+from pathlib import Path
+
+manual_root = Path("config/.update/manual")
+if manual_root.is_dir():
+    active = Path("venv").resolve()
+    entries = sorted(
+        (p for p in manual_root.iterdir() if p.is_dir() and not p.is_symlink()),
+        key=lambda p: p.name,
+        reverse=True,
+    )
+    keep = set()
+    for entry in entries:
+        if (entry / "venv").resolve() == active:
+            keep.add(entry)
+    for entry in entries:
+        if len(keep) >= 2:
+            break
+        keep.add(entry)
+    for entry in entries:
+        if entry not in keep:
+            shutil.rmtree(entry, ignore_errors=True)
+PRUNE_MANUAL
+
 if [[ ! -f config/config.yaml ]]; then
     install -m 0600 config/config.example.yaml config/config.yaml
     clear_guard
@@ -171,6 +198,39 @@ if systemctl cat desk-controller.service >/dev/null 2>&1; then
 else
     echo "desk-controller.service is not installed; run scripts/setup_rpi.sh on the Pi once."
 fi
+
+# Record the SSH deployment in update status so the web UI does not display a
+# stale prior web-release completion entry.
+python3 - "$source_commit" "$source_dirty" <<'UPDATE_STATUS'
+import json
+import os
+import re
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+
+commit, dirty = sys.argv[1:]
+init_text = Path("src/desk_controller/__init__.py").read_text(encoding="utf-8")
+match = re.search(r'__version__\s*=\s*["\']([^"\']+)["\']', init_text)
+version = match.group(1) if match else "0.0.0"
+status_dir = Path("config/.update")
+status_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+status_path = status_dir / "status.json"
+tmp = status_dir / ".status-deploy.tmp"
+label = f"{commit[:7]} (dirty)" if dirty == "1" else commit[:7]
+payload = {
+    "schema": 1,
+    "state": "completed",
+    "tag": f"v{version}",
+    "commit": commit,
+    "message": f"Deployed {label} via SSH.",
+    "updated_at": datetime.now(timezone.utc).isoformat(),
+}
+tmp.write_text(json.dumps(payload) + "\n", encoding="utf-8")
+os.chmod(tmp, 0o600)
+os.replace(tmp, status_path)
+UPDATE_STATUS
+
 clear_guard
 REMOTE_SCRIPT
 trap - ERR
