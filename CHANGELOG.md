@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented here.
 
-## Unreleased
+## 1.3.0 - 2026-12-21
 
 - Read Acroname upstream selection from `getUpstreamMode` (falling back to
   `getUpstreamState` only in auto mode) and attempt monitor switching without

@@ -10,6 +10,7 @@ from typing import Any, Callable, Dict, Literal, Optional
 from fastapi import Depends, FastAPI, HTTPException
 from pydantic import BaseModel, Field, field_validator, model_validator
 
+from desk_controller import __version__
 from desk_controller.core.models import TelemetryMetrics
 from desk_controller.pi_controller.api.config_ui import (
     _require_lan_request,
@@ -19,7 +20,7 @@ from desk_controller.pi_controller.api.config_ui import (
     router as config_router,
 )
 
-app = FastAPI(title="Desk Controller MQTT Bridge API", version="1.1.0")
+app = FastAPI(title="Desk Controller MQTT Bridge API", version=__version__)
 app.include_router(config_router)
 
 _DEVICE_ID_PATTERN = re.compile(r"^[A-Za-z0-9_.-]+$")
