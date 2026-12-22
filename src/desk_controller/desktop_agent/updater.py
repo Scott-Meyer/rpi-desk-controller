@@ -19,7 +19,6 @@ from pathlib import Path
 from typing import Any, Callable, Optional
 from urllib.parse import quote
 
-import psutil
 import requests
 from packaging.version import InvalidVersion, Version
 
@@ -551,10 +550,12 @@ class GitHubReleaseUpdater:
         parent_pid = os.getppid()
         if parent_pid and parent_pid not in pids:
             try:
+                import psutil
+
                 parent = psutil.Process(parent_pid)
                 if Path(parent.exe()).resolve() == exe_target:
                     pids.append(parent_pid)
-            except (psutil.Error, OSError):
+            except Exception:
                 pass
         return ",".join(str(pid) for pid in pids)
 

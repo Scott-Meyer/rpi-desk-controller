@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented here.
 
+## 1.4.1 - 2026-12-22
+
+- Lazy-import `psutil` inside the Windows self-update helper so Raspberry Pi
+  installations (which install `.[pi,acroname]` without desktop-only
+  dependencies) import `desk_controller.pi_controller.main` cleanly.
+
 ## 1.4.0 - 2026-12-21
 
 - Enabled verified, rollback-safe automatic updates by default on both the
