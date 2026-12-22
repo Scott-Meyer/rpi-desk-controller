@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented here.
 
+## 1.4.2 - 2026-12-22
+
+- Fixed quote escaping in the macOS self-update health-check script so
+  completed updates confirm cleanly instead of rolling back.
+
 ## 1.4.1 - 2026-12-22
 
 - Lazy-import `psutil` inside the Windows self-update helper so Raspberry Pi

@@ -34,7 +34,7 @@ _MAX_CHECKSUMS_BYTES = 64 * 1024
 _MAX_ASSET_BYTES = 256 * 1024 * 1024
 _HEALTH_TIMEOUT_SECONDS = 45
 
-_MACOS_APPLY_SCRIPT = """#!/bin/sh
+_MACOS_APPLY_SCRIPT = r"""#!/bin/sh
 set -eu
 OLD_PID="$1"
 APP_PATH="$2"
@@ -69,7 +69,7 @@ fi
 elapsed=0
 healthy=0
 while [ "$elapsed" -lt "$HEALTH_TIMEOUT" ]; do
-    if [ -f "$STATE_FILE" ] && grep -q '"state"[[:space:]]*:[[:space:]]*"completed"' "$STATE_FILE" 2>/dev/null && grep -q "\"tag\"[[:space:]]*:[[:space:]]*\"$TAG\"" "$STATE_FILE" 2>/dev/null; then
+    if [ -f "$STATE_FILE" ] && grep -Eq '"state"[[:space:]]*:[[:space:]]*"completed"' "$STATE_FILE" 2>/dev/null && grep -Eq "\"tag\"[[:space:]]*:[[:space:]]*\"$TAG\"" "$STATE_FILE" 2>/dev/null; then
         healthy=1
         break
     fi
@@ -87,7 +87,7 @@ fi
 sleep 1
 rm -rf "$APP_PATH"
 mv "$BAK_PATH" "$APP_PATH"
-printf '{"schema":1,"state":"failed","tag":"%s","previous_version":"%s","message":"Update failed health check and rolled back."}\\n' "$TAG" "$PREV_VERSION" > "${STATE_FILE}.tmp"
+printf '{"schema":1,"state":"failed","tag":"%s","previous_version":"%s","message":"Update failed health check and rolled back."}\n' "$TAG" "$PREV_VERSION" > "${STATE_FILE}.tmp"
 mv "${STATE_FILE}.tmp" "$STATE_FILE"
 /usr/bin/open -n "$APP_PATH"
 exit 1
