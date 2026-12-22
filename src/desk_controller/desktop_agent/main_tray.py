@@ -3,6 +3,7 @@ Desktop Agent System Tray Icon (pystray) for Windows & macOS with Dynamic Audio 
 """
 
 import logging
+import math
 import threading
 import webbrowser
 
@@ -13,6 +14,7 @@ from desk_controller.config import (
     load_config,
     resolve_config_path,
     save_mqtt_config,
+    save_updates_config,
     user_config_path,
 )
 from desk_controller.desktop_agent.agent import DesktopAgent
@@ -60,10 +62,25 @@ class DeskAgentTrayApp:
         self.icon = None
         self._mqtt_connected = False
         self.hotkey_manager = None
+        self._stop_event = threading.Event()
         resolved_path = resolve_config_path()
         self.config_path = (
             resolved_path if resolved_path.is_file() else user_config_path()
         )
+        loaded_conf = load_config(
+            str(self.config_path) if self.config_path.is_file() else None
+        )
+        updates_conf = loaded_conf.get("updates", {})
+        if not isinstance(updates_conf, dict):
+            updates_conf = {}
+        self._auto_update_enabled = bool(updates_conf.get("auto_update", True))
+        try:
+            check_minutes = float(updates_conf.get("check_interval_minutes", 60))
+        except (TypeError, ValueError):
+            check_minutes = 60.0
+        if not math.isfinite(check_minutes) or check_minutes < 5:
+            check_minutes = 60.0
+        self._auto_update_interval = check_minutes * 60.0
         self.config_server = DesktopButtonConfigServer(
             self.agent,
             self.config_path,
@@ -176,6 +193,53 @@ class DeskAgentTrayApp:
         else:
             self.autostart.enable()
 
+    def _toggle_auto_update(self, icon, item):
+        new_value = not self._auto_update_enabled
+        self._auto_update_enabled = new_value
+        try:
+            self.config_path = save_updates_config(
+                {"auto_update": new_value},
+                self.config_path,
+            )
+            logger.info("Desktop automatic updates set to %s", new_value)
+        except (OSError, ValueError) as exc:
+            logger.error("Could not save auto-update preference: %s", exc)
+            self._notify(f"Could not save auto-update setting: {exc}")
+
+    def _request_exit(self) -> None:
+        """Cleanly exit the tray app (e.g., to let a staged update swap and relaunch)."""
+        if self.icon is not None:
+            self._on_exit(self.icon, None)
+        else:
+            self._stop_event.set()
+            if self.agent:
+                self.agent.stop()
+
+    def _auto_update_loop(self) -> None:
+        """Confirm startup health and periodically apply verified GitHub updates."""
+        if self._stop_event.wait(15):
+            return
+        try:
+            self.updater.mark_healthy()
+        except Exception:
+            logger.exception("Failed confirming desktop update health")
+
+        if self._stop_event.wait(105):
+            return
+        while not self._stop_event.is_set():
+            if self._auto_update_enabled:
+                try:
+                    result = self.updater.auto_update_if_available(
+                        self._request_exit,
+                        on_notify=self._notify,
+                    )
+                    if result.get("action") == "updating":
+                        return
+                except Exception:
+                    logger.exception("Desktop auto-update check failed")
+            if self._stop_event.wait(self._auto_update_interval):
+                return
+
     def _apply_hotkey_settings(self, settings) -> None:
         if self.hotkey_manager is None:
             return
@@ -196,6 +260,12 @@ class DeskAgentTrayApp:
                 if info.get("update_available"):
                     latest_ver = info.get("latest_version")
                     logger.info("New update found: %s", latest_ver)
+                    if self.updater.install_target() is not None:
+                        self._notify(
+                            f"Downloading and installing Desk Agent {latest_ver}…"
+                        )
+                        if self.updater.install_update(info, self._request_exit):
+                            return
                     self._notify(
                         f"Desk Agent {latest_ver} is available. "
                         "Reviewing the release in your browser…"
@@ -213,6 +283,7 @@ class DeskAgentTrayApp:
 
     def _on_exit(self, icon, item):
         logger.info("Exiting Desktop Agent...")
+        self._stop_event.set()
         config_server = getattr(self, "config_server", None)
         if config_server is not None:
             config_server.stop()
@@ -286,6 +357,11 @@ class DeskAgentTrayApp:
                 self._toggle_autostart,
                 checked=lambda item: self.autostart.is_enabled(),
             ),
+            pystray.MenuItem(
+                "Auto-Update",
+                self._toggle_auto_update,
+                checked=lambda item: self._auto_update_enabled,
+            ),
             pystray.MenuItem("Check for Updates", self._check_updates),
             pystray.Menu.SEPARATOR,
             pystray.MenuItem("Exit", self._on_exit),
@@ -327,6 +403,11 @@ class DeskAgentTrayApp:
         self._apply_hotkey_settings(
             self.agent.kvm_hardware.settings.hotkey,
         )
+        threading.Thread(
+            target=self._auto_update_loop,
+            name="desktop-auto-updater",
+            daemon=True,
+        ).start()
         self.icon.run()
 
 

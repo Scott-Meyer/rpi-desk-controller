@@ -120,3 +120,7 @@ desktop_kvm:
   usb:
     enabled: false
     serial_number:
+
+updates:
+  auto_update: true
+  check_interval_minutes: 60

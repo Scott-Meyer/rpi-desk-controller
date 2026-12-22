@@ -148,6 +148,10 @@ def load_config(config_path: Optional[str] = None) -> Dict[str, Any]:
             },
         },
         "audio_devices": {},
+        "updates": {
+            "auto_update": True,
+            "check_interval_minutes": 60,
+        },
     }
 
     resolved_path = _resolve_config_path(config_path)
@@ -224,6 +228,40 @@ def save_mqtt_config(
         existing = loaded
 
     existing["mqtt"] = mqtt_config
+    return save_config(existing, target)
+
+
+def save_updates_config(
+    settings: Mapping[str, Any],
+    config_path: Optional[Union[str, Path]] = None,
+) -> Path:
+    """Atomically persist auto-update preferences without disturbing other keys."""
+    target = (
+        Path(config_path).expanduser()
+        if config_path is not None
+        else user_config_path()
+    )
+
+    existing: Dict[str, Any] = {}
+    if target.is_file():
+        try:
+            with target.open("r", encoding="utf-8") as handle:
+                loaded = yaml.safe_load(handle) or {}
+        except Exception as exc:
+            raise ValueError(f"Could not read existing configuration: {exc}") from exc
+        if not isinstance(loaded, dict):
+            raise ValueError("Existing configuration must contain a YAML mapping")
+        existing = loaded
+
+    updates = dict(existing.get("updates") or {})
+    if "auto_update" in settings:
+        updates["auto_update"] = bool(settings["auto_update"])
+    if "check_interval_minutes" in settings:
+        interval = int(settings["check_interval_minutes"])
+        if not 5 <= interval <= 1440:
+            raise ValueError("check_interval_minutes must be between 5 and 1440")
+        updates["check_interval_minutes"] = interval
+    existing["updates"] = updates
     return save_config(existing, target)
 
 

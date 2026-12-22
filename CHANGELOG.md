@@ -2,6 +2,19 @@
 
 All notable changes to this project will be documented here.
 
+## 1.4.0 - 2026-12-21
+
+- Enabled verified, rollback-safe automatic updates by default on both the
+  Raspberry Pi controller and macOS/Windows desktop agents (configurable via
+  `updates.auto_update` and `updates.check_interval_minutes`, plus a desktop
+  tray menu toggle).
+- Both updaters use ETag-cached GitHub Release checks, verify integrity before
+  swapping (Git tag tree SHA-1 + archive SHA-256 on Pi; `SHA256SUMS.txt`
+  SHA-256 on desktop), confirm post-startup health before completing,
+  automatically roll back on startup failure, skip previously failed releases
+  to avoid restart loops, and prune older Pi release slots after health
+  confirmation.
+
 ## 1.3.0 - 2026-12-21
 
 - Read Acroname upstream selection from `getUpstreamMode` (falling back to

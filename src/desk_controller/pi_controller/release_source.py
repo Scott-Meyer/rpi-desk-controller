@@ -328,6 +328,55 @@ def discover_latest() -> Release:
     return _identity(_get_json(f"{API}/releases/latest"))
 
 
+def discover_latest_if_newer(
+    current_version: str,
+    etag: str | None = None,
+) -> tuple[Release | None, str | None]:
+    """Check ``/releases/latest`` cheaply using ETag before peeling tags.
+
+    Returns ``(release, new_etag)`` when a newer Pi-capable stable release is
+    available, or ``(None, etag)`` on 304 Not Modified or when already current.
+    """
+    headers = {"Accept": "application/vnd.github+json"}
+    if etag:
+        headers["If-None-Match"] = etag
+    try:
+        response = requests.get(
+            f"{API}/releases/latest",
+            headers=headers,
+            timeout=(5, 30),
+        )
+        try:
+            if response.status_code == 304:
+                return None, etag
+            response.raise_for_status()
+            if len(response.content) > MAX_METADATA:
+                raise ReleaseSourceError("GitHub response exceeds size limit")
+            new_etag = response.headers.get("ETag") or etag
+            data = response.json()
+        finally:
+            response.close()
+    except (requests.RequestException, ValueError, TypeError) as exc:
+        raise ReleaseSourceError("GitHub release check failed") from exc
+    if not isinstance(data, dict):
+        raise ReleaseSourceError("GitHub returned invalid metadata")
+    tag, release_id, archive_id, manifest_id, version = _release_metadata(data)
+    if Version(version) <= Version(str(current_version).lstrip("v")):
+        return None, new_etag
+    return (
+        Release(
+            tag=tag,
+            commit=_tag_commit(tag),
+            release_id=release_id,
+            archive_asset_id=archive_id,
+            manifest_asset_id=manifest_id,
+            release_url=f"{RELEASES}{quote(tag, safe='')}",
+            version=version,
+        ),
+        new_etag,
+    )
+
+
 def _verify_manifest(raw: bytes, release: Release, archive: Path) -> None:
     def unique_keys(pairs):
         result = {}

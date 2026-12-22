@@ -7,7 +7,9 @@ controller exits, and starts either the verified new version or the old one.
 
 import hmac
 import json
+import logging
 import os
+import shutil
 import tempfile
 from contextlib import contextmanager
 from datetime import datetime, timezone
@@ -23,6 +25,8 @@ except ImportError:
 
 from desk_controller import __version__, source_version
 from desk_controller.pi_controller import release_source
+
+logger = logging.getLogger(__name__)
 
 _ACTIVE_STATES = {"requested", "staging", "switching", "awaiting_health"}
 
@@ -40,6 +44,8 @@ class PiReleaseUpdate:
         self.state_dir = self.root / "config" / ".update"
         self.status_path = self.state_dir / "status.json"
         self.lock_path = self.state_dir / "install.lock"
+        self._etag: str | None = None
+        self._logged_failed_commit: str | None = None
 
     @contextmanager
     def _lock(self) -> Iterator[None]:
@@ -176,6 +182,113 @@ class PiReleaseUpdate:
         self.restart()
         return {"status": "accepted", "tag": release.tag, "commit": release.commit}
 
+    def check_and_schedule_auto_update(self) -> dict[str, Any]:
+        """Automatically schedule a verified newer Pi release, skipping failed ones."""
+        installed = source_version.RUNNING_SOURCE
+        if not installed.get("commit") or installed.get("dirty") is not False:
+            return {"action": "skipped", "reason": "unverified source"}
+        if (self.state_dir / "manual-deploy.lock").exists():
+            return {"action": "skipped", "reason": "ssh deployment active"}
+        try:
+            release, self._etag = release_source.discover_latest_if_newer(
+                __version__,
+                self._etag,
+            )
+        except release_source.UnsupportedRelease:
+            return {"action": "skipped", "reason": "release has no Pi assets"}
+        except release_source.ReleaseSourceError as exc:
+            logger.debug("Auto-update release check failed: %s", exc)
+            return {"action": "error", "reason": str(exc)}
+        if release is None or release.commit == installed["commit"]:
+            return {"action": "up_to_date"}
+
+        try:
+            with self._lock():
+                if (self.state_dir / "manual-deploy.lock").exists():
+                    return {"action": "skipped", "reason": "ssh deployment active"}
+                previous = self._read()
+                if previous["state"] in _ACTIVE_STATES:
+                    return {"action": "skipped", "reason": "update already active"}
+                if previous["state"] == "failed" and (
+                    previous.get("commit") == release.commit
+                    or previous.get("tag") == release.tag
+                ):
+                    if self._logged_failed_commit != release.commit:
+                        logger.warning(
+                            "Skipping auto-update to %s (%s): previous attempt "
+                            "failed and rolled back; waiting for a newer release",
+                            release.tag,
+                            release.commit[:12],
+                        )
+                        self._logged_failed_commit = release.commit
+                    return {
+                        "action": "skipped_failed",
+                        "tag": release.tag,
+                        "commit": release.commit,
+                    }
+                self._write(
+                    {
+                        "state": "requested",
+                        "tag": release.tag,
+                        "commit": release.commit,
+                        "release_id": release.release_id,
+                        "previous_commit": installed["commit"],
+                        "message": (
+                            f"Auto-updating to {release.tag}; "
+                            "the controller will restart."
+                        ),
+                    }
+                )
+        except (BlockingIOError, UpdateConflict, OSError, ValueError) as exc:
+            logger.warning("Could not schedule auto-update: %s", exc)
+            return {"action": "error", "reason": str(exc)}
+
+        logger.info(
+            "Auto-update scheduled for %s (%s); restarting controller",
+            release.tag,
+            release.commit[:12],
+        )
+        self.restart()
+        return {"action": "scheduled", "tag": release.tag, "commit": release.commit}
+
+    def _prune_old_releases(self, state: dict[str, Any]) -> None:
+        """Keep the active release slot and one rollback target to bound disk use."""
+        releases_dir = self.state_dir / "releases"
+        if not releases_dir.is_dir():
+            return
+        keep = set()
+        try:
+            active_venv = (self.root / "venv").resolve()
+            if active_venv.parent.parent == releases_dir.resolve():
+                keep.add(active_venv.parent.name)
+        except OSError:
+            pass
+        previous_venv = state.get("previous_venv")
+        if isinstance(previous_venv, dict) and previous_venv.get("kind") == "symlink":
+            target = previous_venv.get("target")
+            if isinstance(target, str) and target:
+                try:
+                    prev_path = Path(target)
+                    if not prev_path.is_absolute():
+                        prev_path = self.root / prev_path
+                    prev_resolved = prev_path.resolve()
+                    if prev_resolved.parent.parent == releases_dir.resolve():
+                        keep.add(prev_resolved.parent.name)
+                except OSError:
+                    pass
+        entries = sorted(
+            (p for p in releases_dir.iterdir() if p.is_dir() and not p.is_symlink()),
+            key=lambda p: p.stat().st_mtime,
+            reverse=True,
+        )
+        for entry in entries:
+            if entry.name in keep:
+                continue
+            if len(keep) < 2:
+                keep.add(entry.name)
+                continue
+            shutil.rmtree(entry, ignore_errors=True)
+
     def mark_healthy(self) -> bool:
         """A new process confirms it survived startup on the requested commit."""
         try:
@@ -195,6 +308,7 @@ class PiReleaseUpdate:
                         "message": f"Installed {state['tag']} successfully.",
                     }
                 )
+                self._prune_old_releases(state)
                 return True
         except BlockingIOError:
             return False

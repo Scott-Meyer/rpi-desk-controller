@@ -293,6 +293,18 @@ class DeskControllerApp:
             self._control_usb_hub,
         )
         self._release_update = PiReleaseUpdate(Path.cwd(), self._request_restart)
+        updates_conf = self.config.get("updates", {})
+        if not isinstance(updates_conf, dict):
+            updates_conf = {}
+        self._auto_update_enabled = bool(updates_conf.get("auto_update", True))
+        try:
+            check_minutes = float(updates_conf.get("check_interval_minutes", 60))
+        except (TypeError, ValueError):
+            check_minutes = 60.0
+        if not math.isfinite(check_minutes) or check_minutes < 5:
+            check_minutes = 60.0
+        self._auto_update_interval = check_minutes * 60.0
+        self._auto_update_thread: Optional[threading.Thread] = None
         configure_config_ui(
             self.config_path,
             restart_callback=self._request_restart,
@@ -368,6 +380,38 @@ class DeskControllerApp:
             "active_host": self._observed_host(),
             "kvm_fault": getattr(self, "kvm_fault", False),
         }
+
+    def _auto_update_loop(self) -> None:
+        """Periodically check for verified newer GitHub releases and apply them."""
+        # Wait after startup so a freshly booted controller settles and confirms
+        # health before considering another update.
+        if self._stop_event.wait(120):
+            return
+        while not self._stop_event.is_set():
+            try:
+                result = self._release_update.check_and_schedule_auto_update()
+                if result.get("action") == "scheduled":
+                    return
+            except Exception:
+                logger.exception("Pi auto-update check failed")
+            if self._stop_event.wait(self._auto_update_interval):
+                return
+
+    def _start_auto_updater(self) -> None:
+        if not getattr(self, "_auto_update_enabled", True):
+            logger.info("Pi automatic updates are disabled in configuration")
+            return
+        thread = threading.Thread(
+            target=self._auto_update_loop,
+            name="pi-auto-updater",
+            daemon=True,
+        )
+        self._auto_update_thread = thread
+        thread.start()
+        logger.info(
+            "Pi automatic updates enabled (checking every %.0f minutes)",
+            self._auto_update_interval / 60.0,
+        )
 
     def _request_restart(self):
         """Ask the main loop to shut down cleanly for systemd to restart it."""
@@ -3314,6 +3358,7 @@ class DeskControllerApp:
             self._reconcile_kvm_state()
         self._last_monitor_check = time.monotonic()
         update_health_after = time.monotonic() + 15
+        self._start_auto_updater()
 
         try:
             while not self._stop_event.is_set():
