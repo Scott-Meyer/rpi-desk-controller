@@ -69,7 +69,7 @@ def prepare(tag: str, commit: str, release_id: int, destination: Path) -> None:
                 "from desk_controller.pi_controller.main import DeskControllerApp",
             ],
             check=True,
-            timeout=30,
+            timeout=120,
             env=env,
         )
     except BaseException:

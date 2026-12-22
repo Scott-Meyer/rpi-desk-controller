@@ -581,30 +581,42 @@ class GitHubReleaseUpdater:
         helper_path = self._update_dir / "apply-update.ps1"
         helper_path.write_text(_WINDOWS_APPLY_SCRIPT, encoding="utf-8")
 
-        creation_flags = getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(
-            subprocess, "CREATE_NO_WINDOW", 0
+        base_flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(
+            subprocess, "CREATE_NEW_PROCESS_GROUP", 0
         )
-        subprocess.Popen(
-            [
-                "powershell.exe",
-                "-NoProfile",
-                "-ExecutionPolicy",
-                "Bypass",
-                "-File",
-                str(helper_path),
-                self._windows_wait_pids(exe_target),
-                str(exe_target),
-                str(new_path),
-                str(bak_path),
-                str(self._state_path),
-                tag,
-                self.CURRENT_VERSION,
-                str(_HEALTH_TIMEOUT_SECONDS),
-            ],
-            creationflags=creation_flags,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-        )
+        breakaway = getattr(subprocess, "CREATE_BREAKAWAY_FROM_JOB", 0x01000000)
+        cmd = [
+            "powershell.exe",
+            "-NoProfile",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-File",
+            str(helper_path),
+            self._windows_wait_pids(exe_target),
+            str(exe_target),
+            str(new_path),
+            str(bak_path),
+            str(self._state_path),
+            tag,
+            self.CURRENT_VERSION,
+            str(_HEALTH_TIMEOUT_SECONDS),
+        ]
+        try:
+            subprocess.Popen(
+                cmd,
+                creationflags=base_flags | breakaway,
+                close_fds=True,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+        except OSError:
+            subprocess.Popen(
+                cmd,
+                creationflags=base_flags,
+                close_fds=True,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
 
     def install_update(
         self,

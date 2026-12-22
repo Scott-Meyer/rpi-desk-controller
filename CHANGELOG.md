@@ -2,6 +2,15 @@
 
 All notable changes to this project will be documented here.
 
+## 1.4.3 - 2026-12-22
+
+- Increased Pi release import smoke-check timeout in `scripts/rpi_release_stage.py`
+  from 30s to 120s so Raspberry Pi 4 SD-card cold imports don't time out after
+  `pip install`.
+- Fixed Windows self-updater subprocess creation flags (`CREATE_NO_WINDOW |
+  CREATE_NEW_PROCESS_GROUP` with `CREATE_BREAKAWAY_FROM_JOB` fallback instead of
+  conflicting `DETACHED_PROCESS | CREATE_NO_WINDOW`).
+
 ## 1.4.2 - 2026-12-22
 
 - Fixed quote escaping in the macOS self-update health-check script so
