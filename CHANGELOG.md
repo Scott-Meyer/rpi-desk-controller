@@ -2,6 +2,14 @@
 
 All notable changes to this project will be documented here.
 
+## 1.4.4 - 2026-12-28
+
+- Fixed a macOS 27.3 startup crash (`SIGTRAP` in
+  `-[BSServiceMainRunLoopQueue assertBarrierOnQueue]` /
+  `-[NSStatusItem setMenu:]`) by marshaling all macOS `pystray` AppKit calls
+  (`_show`, `_hide`, `_update_icon`, `_update_title`, `_update_menu`, `_stop`)
+  and MQTT connection-state tray refreshes onto the main AppKit thread.
+
 ## 1.4.3 - 2026-12-22
 
 - Increased Pi release import smoke-check timeout in `scripts/rpi_release_stage.py`

@@ -4,6 +4,7 @@ Desktop Agent System Tray Icon (pystray) for Windows & macOS with Dynamic Audio 
 
 import logging
 import math
+import sys
 import threading
 import webbrowser
 
@@ -37,6 +38,58 @@ def _load_pystray():
     import pystray
 
     return pystray
+
+
+def _run_on_macos_main_thread(fn) -> None:
+    if (
+        sys.platform != "darwin"
+        or threading.current_thread() is threading.main_thread()
+    ):
+        fn()
+        return
+    from PyObjCTools import AppHelper
+
+    AppHelper.callAfter(fn)
+
+
+def _create_tray_icon(pystray, name: str, image, title: str, menu):
+    """Create a tray icon whose macOS AppKit updates always run on the main thread.
+
+    macOS 27.3's scene-backed NSStatusItem enforces main-queue barriers via
+    FrontBoardServices/BoardServices and traps (SIGTRAP) if AppKit tray
+    methods such as ``setMenu:`` are invoked from background threads.
+    """
+    if sys.platform != "darwin":
+        return pystray.Icon(name, image, title, menu=menu)
+
+    import pystray._darwin as pystray_darwin
+
+    class MainThreadDarwinIcon(pystray_darwin.Icon):
+        def _show(self):
+            _run_on_macos_main_thread(lambda: super(MainThreadDarwinIcon, self)._show())
+
+        def _hide(self):
+            _run_on_macos_main_thread(lambda: super(MainThreadDarwinIcon, self)._hide())
+
+        def _update_icon(self):
+            _run_on_macos_main_thread(
+                lambda: super(MainThreadDarwinIcon, self)._update_icon()
+            )
+
+        def _update_title(self):
+            _run_on_macos_main_thread(
+                lambda: super(MainThreadDarwinIcon, self)._update_title()
+            )
+
+        def _update_menu(self):
+            _run_on_macos_main_thread(
+                lambda: super(MainThreadDarwinIcon, self)._update_menu()
+            )
+
+        def _stop(self):
+            _run_on_macos_main_thread(lambda: super(MainThreadDarwinIcon, self)._stop())
+
+    return MainThreadDarwinIcon(name, image, title, menu=menu)
 
 
 def create_tray_icon(connected: bool = False):
@@ -116,24 +169,35 @@ class DeskAgentTrayApp:
     def _on_connection_state_changed(self, connected: bool) -> None:
         """Keep the tray icon, tooltip, and menu aligned with MQTT state."""
         self._mqtt_connected = bool(connected)
-        icon = getattr(self, "icon", None)
-        if icon is None:
+        if getattr(self, "icon", None) is None:
             return
         is_auth_fail = bool(
             self.agent and getattr(self.agent.mqtt, "is_auth_failed", False)
         )
-        icon.icon = create_tray_icon(self._mqtt_connected)
-        if self._mqtt_connected:
-            icon.title = "Desk Agent — MQTT connected"
-        elif is_auth_fail:
-            icon.title = "Desk Agent — MQTT authentication failed"
+        if is_auth_fail and not self._mqtt_connected:
             self._notify("MQTT authentication failed: bad username or password.")
-        else:
-            icon.title = "Desk Agent — MQTT offline, reconnecting"
-        try:
-            icon.update_menu()
-        except Exception:
-            logger.exception("Could not refresh tray connection status")
+
+        def apply() -> None:
+            icon = getattr(self, "icon", None)
+            if icon is None:
+                return
+            current_connected = bool(getattr(self, "_mqtt_connected", False))
+            auth_failed = bool(
+                self.agent and getattr(self.agent.mqtt, "is_auth_failed", False)
+            )
+            icon.icon = create_tray_icon(current_connected)
+            if current_connected:
+                icon.title = "Desk Agent — MQTT connected"
+            elif auth_failed:
+                icon.title = "Desk Agent — MQTT authentication failed"
+            else:
+                icon.title = "Desk Agent — MQTT offline, reconnecting"
+            try:
+                icon.update_menu()
+            except Exception:
+                logger.exception("Could not refresh tray connection status")
+
+        _run_on_macos_main_thread(apply)
 
     def _edit_mqtt_settings(self, icon=None, item=None):
         config_server = getattr(self, "config_server", None)
@@ -381,7 +445,8 @@ class DeskAgentTrayApp:
 
         self._mqtt_connected = bool(self.agent.mqtt.is_connected)
         icon_img = create_tray_icon(self._mqtt_connected)
-        self.icon = pystray.Icon(
+        self.icon = _create_tray_icon(
+            pystray,
             "DeskAgent",
             icon_img,
             (

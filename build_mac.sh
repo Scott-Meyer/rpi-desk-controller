@@ -36,6 +36,7 @@ echo "=== Building standalone macOS application bundle ==="
     --specpath="build" \
     --paths="src" \
     --hidden-import="pystray._darwin" \
+    --hidden-import="PyObjCTools.AppHelper" \
     --exclude-module="brainstem" \
     --collect-data="desk_controller.desktop_agent" \
     --add-data="$SCRIPT_DIR/build/THIRD_PARTY_LICENSES.txt:." \
